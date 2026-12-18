@@ -25,9 +25,13 @@ case "${target:-$(uname -m)}" in
     *) echo "unknown architecture ${target:-$(uname -m)}" >&2; exit 1 ;;
 esac
 
-# PNG icons written by crates/ide/build.rs (newest build directory).
-icons="$(ls -dt "$out"/build/fieldlink-ide-*/out 2>/dev/null | while read -r d; do
-    [ -f "$d/fieldlink-256.png" ] && { echo "$d"; break; }; done)"
+# PNG icons written by crates/ide/build.rs: the newest build-script output folder
+# holding them (build/fieldlink-ide/<hash>/out, or build/fieldlink-ide-<hash>/out
+# with older Cargo).
+icon="$(find "$out/build" -name fieldlink-256.png -path "*fieldlink-ide*" -printf "%T@ %p\n" 2>/dev/null \
+    | sort -rn | head -n1 | cut -d" " -f2-)" || true
+icons="$(dirname "${icon:-.}")"
+[ -n "$icon" ] || icons=""
 [ -n "$icons" ] || { echo "icons not found under $out/build" >&2; exit 1; }
 
 mkdir -p dist
