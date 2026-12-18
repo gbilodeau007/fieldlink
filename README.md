@@ -128,8 +128,10 @@ If SignTool or the dlib are not found, set `FIELDLINK_SIGNTOOL` / `FIELDLINK_DLI
 
 `.github/workflows/installer.yml` runs the tests and builds the Windows installer and the
 Linux packages for every push to `main` and every pull request, and uploads them as run
-artifacts ("FieldLink-Setup", "FieldLink-Linux"). On Linux it also runs the raw Ethernet
-test as root, installs the .deb and checks that the app starts. Pushing a tag
+artifacts ("FieldLink-Setup", "FieldLink-Linux-amd64", "FieldLink-Linux-arm64"). Linux is
+built for x86-64 and, natively on GitHub's Arm runner, for arm64 (Raspberry Pi); both
+also run the raw Ethernet test as root, install the .deb and check that the app starts.
+Pushing a tag
 `v<version>` that matches the version in `Cargo.toml` (e.g. `git tag v0.1.0 && git push
 origin v0.1.0`) also publishes a GitHub release with all packages attached. Windows
 signing is optional and skipped for pull requests:
@@ -177,7 +179,27 @@ helper.
 Real hardware: give the Ethernet interface a static address in the devices' subnet and
 allow UDP port 34964 in the firewall if one is active (e.g. `sudo ufw allow 34964/udp`).
 The window needs Vulkan or OpenGL (Mesa is fine); file dialogs use the desktop portal
-(`xdg-desktop-portal`).
+(`xdg-desktop-portal` with a backend such as `xdg-desktop-portal-gtk`).
+
+### Raspberry Pi
+
+Use the `arm64` packages (`fieldlink_<version>_arm64.deb`, or
+`fieldlink-<version>-linux-aarch64.tar.gz`) on a **Raspberry Pi 4, 400, 5, CM4 or CM5**
+with **64-bit Raspberry Pi OS** (Bookworm or newer) and the desktop:
+
+```sh
+sudo apt install ./fieldlink_<version>_arm64.deb
+```
+
+Then start FieldLink from the menu (Programming or Other) or with `fieldlink`.
+
+- Connect the devices to the Pi's wired port (`eth0`), not Wi-Fi, and give `eth0` a
+  static address in the devices' subnet. On Bookworm (NetworkManager), for example:
+  `sudo nmcli con mod "Wired connection 1" ipv4.method manual ipv4.addresses 192.168.0.1/24`
+  then `sudo nmcli con up "Wired connection 1"`.
+- Use a cycle time of 8 ms or more, as on a PC.
+- 32-bit Raspberry Pi OS and older boards (Pi 3 and earlier, Pi Zero) are not supported:
+  the window needs the OpenGL ES 3 / Vulkan driver of the Pi 4 and newer.
 
 ### Build on Linux
 
@@ -199,7 +221,8 @@ cargo build --release -p fieldlink-ide      # target/release/fieldlink
 
 - **v2 Linux PC**: packaged (.deb, tarball) and tested in CI; not yet tested with real
   devices on Linux.
-- **v3 Raspberry Pi**: same Linux backend, cross-compile for `aarch64-unknown-linux-gnu`.
+- **v3 Raspberry Pi**: arm64 packages for 64-bit Raspberry Pi OS, built and tested in CI
+  on an Arm runner; not yet tested on a Pi with real devices.
 - Extended IDE integration (RhubarbPI IDE) after the base IDE is tested.
 
 ## Known limits of v1

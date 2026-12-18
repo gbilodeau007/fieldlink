@@ -63,8 +63,8 @@ Architecture: $deb_arch
 Maintainer: FieldLink <noreply@users.noreply.github.com>
 Installed-Size: $size
 Depends: libc6, libgcc-s1, libcap2-bin
-Recommends: libxkbcommon0, libvulkan1, mesa-vulkan-drivers | libegl1, xdg-desktop-portal
-Suggests: xdg-desktop-portal-gtk | xdg-desktop-portal-kde
+Recommends: libxkbcommon0, libvulkan1, mesa-vulkan-drivers | libegl1,
+ xdg-desktop-portal-gtk | xdg-desktop-portal-kde | xdg-desktop-portal-gnome
 Section: electronics
 Priority: optional
 Homepage: https://github.com/gbilodeau007/fieldlink

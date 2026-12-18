@@ -1,6 +1,7 @@
 # Builds and tests FieldLink and packages it:
 #  - Windows: dist\FieldLink-Setup-<version>.exe (installer\build-installer.ps1)
-#  - Linux:   dist/fieldlink_<version>_amd64.deb and a .tar.gz (installer/build-linux.sh)
+#  - Linux:   dist/fieldlink_<version>_<amd64|arm64>.deb and a .tar.gz (installer/build-linux.sh);
+#             arm64 is the Raspberry Pi build
 #
 #  - Every push and pull request: test, build, upload the packages as run artifacts.
 #  - A tag "v<version>" (matching the version in Cargo.toml): also publish a GitHub
@@ -133,9 +134,20 @@ jobs:
         run: Remove-Item "Cert:\CurrentUser\My\$env:FIELDLINK_SIGN_CERT" -DeleteKey -ErrorAction SilentlyContinue
 
   linux:
-    # 22.04: the oldest supported Ubuntu runner, so the binary's glibc requirement
+    # Ubuntu 22.04: the oldest supported runner, so the binary's glibc requirement
     # (2.35) covers current Debian, Ubuntu and Raspberry Pi OS releases.
-    runs-on: ubuntu-22.04
+    # arm64 is built and tested natively on GitHub's Arm runner: the Raspberry Pi
+    # package (Pi 4 / 400 / 5 / CM4 / CM5 with 64-bit Raspberry Pi OS).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    name: linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -159,6 +171,7 @@ jobs:
       - name: Test raw Ethernet (AF_PACKET, as root)
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E
         run: cargo test -p fieldlink-net --locked -- --ignored
 
       - name: Build packages
@@ -166,7 +179,7 @@ jobs:
 
       - name: Check the .deb
         run: |
-          deb=$(ls dist/fieldlink_*_amd64.deb)
+          deb=$(ls dist/fieldlink_*_${{ matrix.arch }}.deb)
           dpkg-deb --info "$deb"
           dpkg-deb --contents "$deb"
           sudo apt-get install -y "./$deb"
@@ -186,7 +199,7 @@ jobs:
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:
-          name: FieldLink-Linux
+          name: FieldLink-Linux-${{ matrix.arch }}
           path: |
             dist/fieldlink_*.deb
             dist/fieldlink-*.tar.gz
