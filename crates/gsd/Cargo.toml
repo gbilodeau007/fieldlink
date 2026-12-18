@@ -1,0 +1,10 @@
+[package]
+name = "fieldlink-gsd"
+description = "GSDML device-description parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+roxmltree.workspace = true
+serde.workspace = true

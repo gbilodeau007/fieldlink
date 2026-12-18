@@ -1,0 +1,17 @@
+[package]
+name = "fieldlink-core"
+description = "Industrial Ethernet IO controller: discovery (DCP), connection setup (RPC) and cyclic real-time IO"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fieldlink-gsd = { path = "../gsd" }
+fieldlink-net = { path = "../net" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+crossbeam-channel.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

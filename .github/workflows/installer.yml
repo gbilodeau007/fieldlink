@@ -1,0 +1,147 @@
+# Builds and tests FieldLink on Windows and produces the installer
+# (dist\FieldLink-Setup-<version>.exe) with installer\build-installer.ps1.
+#
+#  - Every push and pull request: test, build, upload the installer as a run artifact.
+#  - A tag "v<version>" (matching the version in Cargo.toml): also publish a GitHub
+#    release with the installer attached.
+#
+# Code signing is optional and never runs for pull requests. Configure one of:
+#  - Azure Artifact Signing (OIDC login, no stored secret key):
+#      repository variables ARTIFACT_SIGNING_ENDPOINT (https://<region>.codesigning.azure.net),
+#      ARTIFACT_SIGNING_ACCOUNT, ARTIFACT_SIGNING_PROFILE, and secrets AZURE_CLIENT_ID,
+#      AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID for an app registration with a federated
+#      credential for this repository and the "Artifact Signing Certificate Profile
+#      Signer" role.
+#  - A certificate: secrets SIGNING_PFX_BASE64 (the .pfx file, base64) and
+#      SIGNING_PFX_PASSWORD.
+# Without either the installer is built unsigned.
+name: Installer
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write   # create the release on tags
+      id-token: write   # Azure OIDC login for Artifact Signing
+    env:
+      CARGO_TERM_COLOR: always
+      SIGN: ${{ github.event_name != 'pull_request' }}
+      SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
+    defaults:
+      run:
+        shell: powershell   # Windows PowerShell 5.1, as the build scripts are written for
+    steps:
+      - uses: actions/checkout@v4
+
+      # The GNU Rust toolchain links with MinGW gcc; build.rs needs windres for the
+      # exe's icon and version info.
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+      - name: Add MinGW to PATH
+        run: Add-Content $env:GITHUB_PATH "${{ steps.msys2.outputs.msys2-location }}\mingw64\bin"
+
+      - name: Rust (GNU toolchain)
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check tag matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} does not match the version $v in Cargo.toml" }
+
+      - name: Test
+        run: |
+          cargo test --workspace --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      # ---- optional signing: Azure Artifact Signing ----
+      - name: Azure login (Artifact Signing)
+        if: env.SIGN == 'true' && vars.ARTIFACT_SIGNING_ENDPOINT != ''
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Set up Artifact Signing
+        if: env.SIGN == 'true' && vars.ARTIFACT_SIGNING_ENDPOINT != ''
+        run: |
+          $msi = "$env:RUNNER_TEMP\ArtifactSigningClientTools.msi"
+          Invoke-WebRequest https://download.microsoft.com/download/70ad2c3b-761f-4aa9-a9de-e7405aa2b4c1/ArtifactSigningClientTools.msi -OutFile $msi
+          $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/quiet', '/norestart' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Artifact Signing Client Tools install failed ($($p.ExitCode))" }
+          $meta = "$env:RUNNER_TEMP\artifact-signing.json"
+          @{
+            Endpoint               = '${{ vars.ARTIFACT_SIGNING_ENDPOINT }}'
+            CodeSigningAccountName = '${{ vars.ARTIFACT_SIGNING_ACCOUNT }}'
+            CertificateProfileName = '${{ vars.ARTIFACT_SIGNING_PROFILE }}'
+            # The azure/login step signed in the Azure CLI; use only that.
+            ExcludeCredentials     = @('EnvironmentCredential', 'ManagedIdentityCredential', 'WorkloadIdentityCredential',
+              'SharedTokenCacheCredential', 'VisualStudioCredential', 'VisualStudioCodeCredential',
+              'AzurePowerShellCredential', 'AzureDeveloperCliCredential', 'InteractiveBrowserCredential')
+          } | ConvertTo-Json | Set-Content $meta -Encoding UTF8
+          Add-Content $env:GITHUB_ENV "FIELDLINK_ARTIFACT_SIGNING_METADATA=$meta"
+
+      # ---- optional signing: certificate from a secret ----
+      - name: Import signing certificate
+        if: env.SIGN == 'true' && vars.ARTIFACT_SIGNING_ENDPOINT == '' && env.SIGNING_PFX_BASE64 != ''
+        env:
+          SIGNING_PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
+        run: |
+          $pfx = "$env:RUNNER_TEMP\signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
+          $pw = ConvertTo-SecureString $env:SIGNING_PFX_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw
+          Remove-Item $pfx
+          Add-Content $env:GITHUB_ENV "FIELDLINK_SIGN_CERT=$($cert.Thumbprint)"
+
+      - name: Build installer
+        run: .\installer\build-installer.ps1
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: FieldLink-Setup
+          path: dist/FieldLink-Setup-*.exe
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = Get-ChildItem dist\FieldLink-Setup-*.exe | Select-Object -First 1
+          gh release create "${{ github.ref_name }}" $setup.FullName --title "FieldLink ${{ github.ref_name }}" --generate-notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Remove signing certificate
+        if: always() && env.FIELDLINK_SIGN_CERT != ''
+        run: Remove-Item "Cert:\CurrentUser\My\$env:FIELDLINK_SIGN_CERT" -DeleteKey -ErrorAction SilentlyContinue

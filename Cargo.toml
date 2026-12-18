@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/gsd", "crates/net", "crates/core", "crates/ide"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+roxmltree = "0.20"
+crossbeam-channel = "0.5"
+parking_lot = "0.12"
+rand = "0.8"
+
+[profile.release]
+opt-level = 3
+# Leave debug symbols out of the release exe (much smaller file).
+strip = true

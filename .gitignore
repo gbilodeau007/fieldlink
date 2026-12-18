@@ -1,0 +1,7 @@
+/target
+*.flproj.bak
+/dist
+# Signing material and filled-in signing settings: never commit these.
+*.pfx
+*.p12
+/installer/artifact-signing.json

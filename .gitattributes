@@ -1,0 +1,5 @@
+# Store text with LF in the repository on every OS.
+* text=auto
+# Windows-only scripts keep CRLF in the working copy.
+*.ps1 text eol=crlf
+*.iss text eol=crlf

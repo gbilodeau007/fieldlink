@@ -1,0 +1,258 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sample device description for the FieldLink built-in simulated IO device.
+     Vendor ID 0xFFF0 is a placeholder, not an assigned vendor number. -->
+<ISO15745Profile>
+  <ProfileHeader>
+    <ProfileIdentification>Device Profile</ProfileIdentification>
+    <ProfileRevision>1.00</ProfileRevision>
+    <ProfileName>Device Profile</ProfileName>
+    <ProfileSource>FieldLink</ProfileSource>
+    <ProfileClassID>Device</ProfileClassID>
+    <ISO15745Reference>
+      <ISO15745Part>4</ISO15745Part>
+      <ISO15745Edition>1</ISO15745Edition>
+      <ProfileTechnology>GSDML</ProfileTechnology>
+    </ISO15745Reference>
+  </ProfileHeader>
+  <ProfileBody>
+    <DeviceIdentity VendorID="0xFFF0" DeviceID="0x0001">
+      <InfoText TextId="T_DeviceInfo"/>
+      <VendorName Value="FieldLink Example"/>
+    </DeviceIdentity>
+    <DeviceFunction>
+      <Family MainFamily="I/O" ProductFamily="FieldLink Sim"/>
+    </DeviceFunction>
+    <ApplicationProcess>
+      <DeviceAccessPointList>
+        <DeviceAccessPointItem ID="DAP_1" PhysicalSlots="0..8" ModuleIdentNumber="0x00000001" MinDeviceInterval="32"
+                               DNS_CompatibleName="fieldlink-sim" FixedInSlots="0" ObjectUUID_LocalIndex="1">
+          <ModuleInfo>
+            <Name TextId="T_DAP_Name"/>
+            <InfoText TextId="T_DAP_Info"/>
+          </ModuleInfo>
+          <SubslotList>
+            <SubslotItem SubslotNumber="32768" TextId="T_Interface"/>
+            <SubslotItem SubslotNumber="32769" TextId="T_Port1"/>
+          </SubslotList>
+          <IOConfigData MaxInputLength="256" MaxOutputLength="256"/>
+          <UseableModules>
+            <ModuleItemRef ModuleItemTarget="IDM_DI16" AllowedInSlots="1..8"/>
+            <ModuleItemRef ModuleItemTarget="IDM_DO16" AllowedInSlots="1..8"/>
+            <ModuleItemRef ModuleItemTarget="IDM_AI4" AllowedInSlots="1..8"/>
+            <ModuleItemRef ModuleItemTarget="IDM_AO4" AllowedInSlots="1..8"/>
+            <ModuleItemRef ModuleItemTarget="IDM_DIO32" AllowedInSlots="1..8"/>
+          </UseableModules>
+          <VirtualSubmoduleList>
+            <VirtualSubmoduleItem ID="DAP_SUB" SubmoduleIdentNumber="0x00000001" FixedInSubslots="1">
+              <IOData/>
+              <ModuleInfo>
+                <Name TextId="T_DAP_Name"/>
+              </ModuleInfo>
+            </VirtualSubmoduleItem>
+          </VirtualSubmoduleList>
+          <SystemDefinedSubmoduleList>
+            <InterfaceSubmoduleItem ID="IF" SubmoduleIdentNumber="0x00008000" SubslotNumber="32768" TextId="T_Interface"
+                                    SupportedRT_Classes="RT_CLASS_1"/>
+            <PortSubmoduleItem ID="P1" SubmoduleIdentNumber="0x00008001" SubslotNumber="32769" TextId="T_Port1"
+                               MAUTypes="16"/>
+          </SystemDefinedSubmoduleList>
+        </DeviceAccessPointItem>
+      </DeviceAccessPointList>
+      <ModuleList>
+        <ModuleItem ID="IDM_DI16" ModuleIdentNumber="0x00000010">
+          <ModuleInfo>
+            <Name TextId="T_DI16"/>
+            <InfoText TextId="T_DI16_Info"/>
+          </ModuleInfo>
+          <VirtualSubmoduleList>
+            <VirtualSubmoduleItem ID="SUB_DI16" SubmoduleIdentNumber="0x00000010">
+              <IOData>
+                <Input>
+                  <DataItem DataType="Unsigned8" TextId="T_DI_Byte0" UseAsBits="true">
+                    <BitDataItem BitOffset="0" TextId="T_Bit0"/>
+                    <BitDataItem BitOffset="1" TextId="T_Bit1"/>
+                  </DataItem>
+                  <DataItem DataType="Unsigned8" TextId="T_DI_Byte1" UseAsBits="true"/>
+                </Input>
+              </IOData>
+              <RecordDataList>
+                <ParameterRecordDataItem Index="1" Length="3">
+                  <Name TextId="T_DI_Params"/>
+                  <Ref DataType="Unsigned16" ByteOffset="0" DefaultValue="3" AllowedValues="0..100" TextId="T_Filter"/>
+                  <Ref DataType="Bit" ByteOffset="2" BitOffset="0" DefaultValue="1" TextId="T_DiagWire"/>
+                  <Ref DataType="BitArea" ByteOffset="2" BitOffset="4" BitLength="3" DefaultValue="2" TextId="T_Edge"
+                       ValueItemTarget="VI_Edge"/>
+                </ParameterRecordDataItem>
+              </RecordDataList>
+              <ModuleInfo>
+                <Name TextId="T_DI16"/>
+              </ModuleInfo>
+            </VirtualSubmoduleItem>
+          </VirtualSubmoduleList>
+        </ModuleItem>
+        <ModuleItem ID="IDM_DO16" ModuleIdentNumber="0x00000020">
+          <ModuleInfo>
+            <Name TextId="T_DO16"/>
+          </ModuleInfo>
+          <VirtualSubmoduleList>
+            <VirtualSubmoduleItem ID="SUB_DO16" SubmoduleIdentNumber="0x00000020">
+              <IOData>
+                <Output>
+                  <DataItem DataType="Unsigned8" TextId="T_DO_Byte0" UseAsBits="true">
+                    <BitDataItem BitOffset="0" TextId="T_Bit0"/>
+                    <BitDataItem BitOffset="1" TextId="T_Bit1"/>
+                  </DataItem>
+                  <DataItem DataType="Unsigned8" TextId="T_DO_Byte1" UseAsBits="true"/>
+                </Output>
+              </IOData>
+              <ModuleInfo>
+                <Name TextId="T_DO16"/>
+              </ModuleInfo>
+            </VirtualSubmoduleItem>
+          </VirtualSubmoduleList>
+        </ModuleItem>
+        <ModuleItem ID="IDM_AI4" ModuleIdentNumber="0x00000030">
+          <ModuleInfo>
+            <Name TextId="T_AI4"/>
+          </ModuleInfo>
+          <VirtualSubmoduleList>
+            <VirtualSubmoduleItem ID="SUB_AI4" SubmoduleIdentNumber="0x00000030">
+              <IOData>
+                <Input>
+                  <DataItem DataType="Integer16" TextId="T_Ch0"/>
+                  <DataItem DataType="Integer16" TextId="T_Ch1"/>
+                  <DataItem DataType="Integer16" TextId="T_Ch2"/>
+                  <DataItem DataType="Integer16" TextId="T_Ch3"/>
+                </Input>
+              </IOData>
+              <ModuleInfo>
+                <Name TextId="T_AI4"/>
+              </ModuleInfo>
+            </VirtualSubmoduleItem>
+          </VirtualSubmoduleList>
+        </ModuleItem>
+        <ModuleItem ID="IDM_AO4" ModuleIdentNumber="0x00000040">
+          <ModuleInfo>
+            <Name TextId="T_AO4"/>
+          </ModuleInfo>
+          <VirtualSubmoduleList>
+            <VirtualSubmoduleItem ID="SUB_AO4" SubmoduleIdentNumber="0x00000040">
+              <IOData>
+                <Output>
+                  <DataItem DataType="Integer16" TextId="T_Ch0"/>
+                  <DataItem DataType="Integer16" TextId="T_Ch1"/>
+                  <DataItem DataType="Integer16" TextId="T_Ch2"/>
+                  <DataItem DataType="Integer16" TextId="T_Ch3"/>
+                </Output>
+              </IOData>
+              <RecordDataList>
+                <ParameterRecordDataItem Index="1" Length="3" TransferSequence="1">
+                  <Name TextId="T_AO_Params"/>
+                  <Const ByteOffset="0" Data="0x01"/>
+                  <Ref DataType="Bit" ByteOffset="1" BitOffset="0" DefaultValue="0" TextId="T_HoldLast"/>
+                  <Ref DataType="Unsigned8" ByteOffset="2" DefaultValue="3" AllowedValues="0..3"
+                       ValueItemTarget="VI_Range" TextId="T_Range"/>
+                </ParameterRecordDataItem>
+                <ParameterRecordDataItem Index="2" Length="6" TransferSequence="2">
+                  <Name TextId="T_AO_Scaling"/>
+                  <Ref DataType="Float32" ByteOffset="0" DefaultValue="1.0" AllowedValues="-100..100" TextId="T_ScaleGain"/>
+                  <Ref DataType="Integer16" ByteOffset="4" DefaultValue="-5" AllowedValues="-1000..1000" TextId="T_ScaleOffset"/>
+                </ParameterRecordDataItem>
+              </RecordDataList>
+              <ModuleInfo>
+                <Name TextId="T_AO4"/>
+              </ModuleInfo>
+            </VirtualSubmoduleItem>
+          </VirtualSubmoduleList>
+        </ModuleItem>
+        <ModuleItem ID="IDM_DIO32" ModuleIdentNumber="0x00000050">
+          <ModuleInfo>
+            <Name TextId="T_DIO32"/>
+          </ModuleInfo>
+          <VirtualSubmoduleList>
+            <VirtualSubmoduleItem ID="SUB_DIO32" SubmoduleIdentNumber="0x00000050">
+              <IOData>
+                <Input>
+                  <DataItem DataType="Unsigned32" TextId="T_Counter"/>
+                  <DataItem DataType="Float32" TextId="T_Measure"/>
+                </Input>
+                <Output>
+                  <DataItem DataType="Unsigned32" TextId="T_Setpoint"/>
+                  <DataItem DataType="Float32" TextId="T_Gain"/>
+                </Output>
+              </IOData>
+              <ModuleInfo>
+                <Name TextId="T_DIO32"/>
+              </ModuleInfo>
+            </VirtualSubmoduleItem>
+          </VirtualSubmoduleList>
+        </ModuleItem>
+      </ModuleList>
+      <ValueList>
+        <ValueItem ID="VI_Range">
+          <Assignments>
+            <Assign Content="0" TextId="T_RangeOff"/>
+            <Assign Content="1" TextId="T_Range10V"/>
+            <Assign Content="2" TextId="T_RangePM10V"/>
+            <Assign Content="3" TextId="T_Range4to20"/>
+          </Assignments>
+        </ValueItem>
+        <ValueItem ID="VI_Edge">
+          <Assignments>
+            <Assign Content="0" TextId="T_EdgeNone"/>
+            <Assign Content="1" TextId="T_EdgeRising"/>
+            <Assign Content="2" TextId="T_EdgeFalling"/>
+            <Assign Content="3" TextId="T_EdgeBoth"/>
+          </Assignments>
+        </ValueItem>
+      </ValueList>
+      <ExternalTextList>
+        <PrimaryLanguage>
+          <Text TextId="T_DeviceInfo" Value="FieldLink simulated IO device"/>
+          <Text TextId="T_DAP_Name" Value="FieldLink Sim DAP"/>
+          <Text TextId="T_DAP_Info" Value="Head station of the simulated device"/>
+          <Text TextId="T_Interface" Value="X1 Interface"/>
+          <Text TextId="T_Port1" Value="X1 P1"/>
+          <Text TextId="T_DI16" Value="DI 16"/>
+          <Text TextId="T_DI16_Info" Value="16 digital inputs"/>
+          <Text TextId="T_DO16" Value="DO 16"/>
+          <Text TextId="T_AI4" Value="AI 4 x INT16"/>
+          <Text TextId="T_AO4" Value="AO 4 x INT16"/>
+          <Text TextId="T_DIO32" Value="DIO counter / setpoint"/>
+          <Text TextId="T_DI_Byte0" Value="Inputs 0-7"/>
+          <Text TextId="T_DI_Byte1" Value="Inputs 8-15"/>
+          <Text TextId="T_DO_Byte0" Value="Outputs 0-7"/>
+          <Text TextId="T_DO_Byte1" Value="Outputs 8-15"/>
+          <Text TextId="T_Bit0" Value="Bit 0"/>
+          <Text TextId="T_Bit1" Value="Bit 1"/>
+          <Text TextId="T_Ch0" Value="Channel 0"/>
+          <Text TextId="T_Ch1" Value="Channel 1"/>
+          <Text TextId="T_Ch2" Value="Channel 2"/>
+          <Text TextId="T_Ch3" Value="Channel 3"/>
+          <Text TextId="T_AO_Params" Value="Output parameters"/>
+          <Text TextId="T_HoldLast" Value="Hold last value"/>
+          <Text TextId="T_Range" Value="Output range"/>
+          <Text TextId="T_RangeOff" Value="Disabled"/>
+          <Text TextId="T_Range10V" Value="0..10 V"/>
+          <Text TextId="T_RangePM10V" Value="+/-10 V"/>
+          <Text TextId="T_Range4to20" Value="4..20 mA"/>
+          <Text TextId="T_AO_Scaling" Value="Output scaling"/>
+          <Text TextId="T_ScaleGain" Value="Gain"/>
+          <Text TextId="T_ScaleOffset" Value="Offset"/>
+          <Text TextId="T_DI_Params" Value="Input parameters"/>
+          <Text TextId="T_Filter" Value="Input filter (ms)"/>
+          <Text TextId="T_DiagWire" Value="Wire-break diagnosis"/>
+          <Text TextId="T_Edge" Value="Edge detection"/>
+          <Text TextId="T_EdgeNone" Value="None"/>
+          <Text TextId="T_EdgeRising" Value="Rising"/>
+          <Text TextId="T_EdgeFalling" Value="Falling"/>
+          <Text TextId="T_EdgeBoth" Value="Both"/>
+          <Text TextId="T_Counter" Value="Counter"/>
+          <Text TextId="T_Measure" Value="Measurement"/>
+          <Text TextId="T_Setpoint" Value="Setpoint"/>
+          <Text TextId="T_Gain" Value="Gain"/>
+        </PrimaryLanguage>
+      </ExternalTextList>
+    </ApplicationProcess>
+  </ProfileBody>
+</ISO15745Profile>

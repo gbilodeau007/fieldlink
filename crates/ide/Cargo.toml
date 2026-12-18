@@ -1,0 +1,18 @@
+[package]
+name = "fieldlink-ide"
+description = "FieldLink IDE: configure devices from GSDML, go online, view and force IO data"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "fieldlink"
+path = "src/main.rs"
+
+[dependencies]
+fieldlink-core = { path = "../core" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+eframe = "0.38.1"
+rfd = "0.18.0"
