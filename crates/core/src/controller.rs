@@ -627,7 +627,7 @@ fn rpc_call(inner: &Inner, ip: Ipv4Addr, object: Uuid, activity: Uuid, seq: u32,
                         return Ok(a.to_vec());
                     }
                     ptype::FAULT | ptype::REJECT => {
-                        bail!("RPC {} {}", if h.ptype == ptype::FAULT { "fault" } else { "reject" }, crate::value::hex(&body))
+                        return Err(rpc::RpcReject::from_body(h.ptype == ptype::FAULT, &body, h.little_endian()).into());
                     }
                     ptype::WORKING => {}
                     _ => {}
@@ -661,6 +661,21 @@ fn check_abort(dev: &DeviceRt) -> Result<()> {
     Ok(())
 }
 
+/// Object UUID instances to try for a connect: the DCP-reported one first, then 1 and 0.
+fn connect_instances(reported: Option<u16>) -> Vec<u16> {
+    let mut v: Vec<u16> = reported.into_iter().collect();
+    for i in [1, 0] {
+        if !v.contains(&i) {
+            v.push(i);
+        }
+    }
+    v
+}
+
+fn is_unknown_interface(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<rpc::RpcReject>().is_some_and(|r| r.code == rpc::nca::UNKNOWN_INTERFACE)
+}
+
 fn run_connect(inner: &Inner, dev: &DeviceRt) -> Result<()> {
     let cfg = &dev.cfg;
     let name = cfg.station_name.as_str();
@@ -679,11 +694,12 @@ fn run_connect(inner: &Inner, dev: &DeviceRt) -> Result<()> {
     }
     let found = found.ok_or_else(|| anyhow!("no device named '{name}' answered (DCP). Assign the name in the Network tab."))?;
     inner.log(format!(
-        "[{name}] found at {} IP {} (vendor 0x{:04X} device 0x{:04X})",
+        "[{name}] found at {} IP {} (vendor 0x{:04X} device 0x{:04X}, instance {})",
         format_mac(&found.mac),
         found.ip,
         found.vendor_id,
-        found.device_id
+        found.device_id,
+        found.instance.map_or("not reported".to_string(), |i| i.to_string())
     ));
     if found.vendor_id != cfg.vendor_id || found.device_id != cfg.device_id {
         inner.log(format!(
@@ -701,6 +717,10 @@ fn run_connect(inner: &Inner, dev: &DeviceRt) -> Result<()> {
     check_abort(dev)?;
 
     // 3. Connect.
+    // The RPC object UUID carries the device instance. Use the one the device
+    // reported over DCP; devices that report none usually use 1, some 0. A device
+    // rejects a wrong one with "unknown interface", so try the others then.
+    let instances = connect_instances(found.instance);
     dev.set_state(DeviceState::Connecting);
     let ar_uuid = Uuid::random();
     let session_key = inner.session.fetch_add(1, Ordering::SeqCst);
@@ -708,7 +728,7 @@ fn run_connect(inner: &Inner, dev: &DeviceRt) -> Result<()> {
         ar_uuid,
         session_key,
         device_ip: cfg.ip,
-        object: uuid::object_uuid(1, found.device_id, found.vendor_id),
+        object: uuid::object_uuid(instances[0], found.device_id, found.vendor_id),
         activity: Uuid::random(),
         seq: 0,
         device_alarm_ref: 0,
@@ -739,7 +759,26 @@ fn run_connect(inner: &Inner, dev: &DeviceRt) -> Result<()> {
         dev.layout.output.data_length,
         cfg.cycle_ns() as f64 / 1e6
     ));
-    let res_args = call_dev(inner, dev, opnum::CONNECT, &req)?;
+    let mut connected = None;
+    for (i, &inst) in instances.iter().enumerate() {
+        if let Some(a) = dev.ar.lock().as_mut() {
+            a.object = uuid::object_uuid(inst, found.device_id, found.vendor_id);
+            a.activity = Uuid::random();
+            a.seq = 0;
+        }
+        match call_dev(inner, dev, opnum::CONNECT, &req) {
+            Ok(r) => {
+                connected = Some(r);
+                break;
+            }
+            Err(e) if i + 1 < instances.len() && is_unknown_interface(&e) => {
+                inner.log(format!("[{name}] device rejected RPC object instance {inst}, trying {}", instances[i + 1]));
+                check_abort(dev)?;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let res_args = connected.ok_or_else(|| anyhow!("connect failed"))?;
     let res = blocks::parse_connect_response(&res_args)?;
     for d in &res.diffs {
         inner.log(format!("[{name}] module diff: {d}"));
@@ -812,7 +851,8 @@ fn write_record(inner: &Inner, dev: &DeviceRt, slot: u16, subslot: u16, index: u
         a.rw_seq = a.rw_seq.wrapping_add(1);
         (a.ar_uuid, s)
     };
-    let w = blocks::write_request(seq, &ar, slot, subslot, index, data);
+    let api = dev.cfg.find(slot, subslot).map_or(blocks::API_0, |s| s.api);
+    let w = blocks::write_request(seq, &ar, api, slot, subslot, index, data);
     let r = call_dev(inner, dev, opnum::WRITE, &w)
         .map_err(|e| anyhow!("write record {index} to slot {slot}/0x{subslot:04X}: {e}"))?;
     let st = blocks::parse_write_response(&r)?;

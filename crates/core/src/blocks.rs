@@ -93,28 +93,45 @@ pub fn connect_request(p: &ConnectParams) -> Vec<u8> {
                 .u16(p.cfg.watchdog_factor) // data hold factor
                 .u16(0xC000) // IOCRTagHeader: priority 6, VLAN 0
                 .bytes(&[0; 6]) // multicast MAC
-                .u16(1) // number of APIs
-                .u32(API_0)
-                .u16(cr.objects.len() as u16);
-            for o in &cr.objects {
-                w.u16(o.slot).u16(o.subslot).u16(o.offset as u16);
-            }
-            w.u16(cr.iocs.len() as u16);
-            for c in &cr.iocs {
-                w.u16(c.slot).u16(c.subslot).u16(c.offset as u16);
+                ;
+            // Objects grouped by API (e.g. 0 for the DAP, 0x3A00 for drive telegrams).
+            let mut apis: Vec<u32> = cr.objects.iter().map(|o| o.api).chain(cr.iocs.iter().map(|c| c.api)).collect();
+            apis.sort();
+            apis.dedup();
+            w.u16(apis.len() as u16);
+            for api in apis {
+                let objs: Vec<_> = cr.objects.iter().filter(|o| o.api == api).collect();
+                w.u32(api).u16(objs.len() as u16);
+                for o in objs {
+                    w.u16(o.slot).u16(o.subslot).u16(o.offset as u16);
+                }
+                let iocs: Vec<_> = cr.iocs.iter().filter(|c| c.api == api).collect();
+                w.u16(iocs.len() as u16);
+                for c in iocs {
+                    w.u16(c.slot).u16(c.subslot).u16(c.offset as u16);
+                }
             }
         });
     }
-    // ExpectedSubmoduleBlockReq: one per slot
+    // ExpectedSubmoduleBlockReq: one per slot and API (a slot whose submodules
+    // belong to several APIs is listed once per API).
     for slot in &p.cfg.slots {
+        let mut apis: Vec<u32> = slot.subslots.iter().map(|s| s.api).collect();
+        apis.sort();
+        apis.dedup();
+        if apis.is_empty() {
+            apis.push(API_0);
+        }
+        for api in apis {
+        let subs: Vec<_> = slot.subslots.iter().filter(|s| s.api == api).collect();
         w.block(bt::EXPECTED_SUB_REQ, |w| {
             w.u16(1) // number of APIs
-                .u32(API_0)
+                .u32(api)
                 .u16(slot.slot)
                 .u32(slot.module_ident)
                 .u16(0) // module properties
-                .u16(slot.subslots.len() as u16);
-            for ss in &slot.subslots {
+                .u16(subs.len() as u16);
+            for ss in &subs {
                 w.u16(ss.subslot).u32(ss.ident).u16(ss.io_type());
                 match ss.io_type() {
                     0 => {
@@ -133,6 +150,7 @@ pub fn connect_request(p: &ConnectParams) -> Vec<u8> {
                 }
             }
         });
+        }
     }
     // AlarmCRBlockReq
     w.block(bt::ALARM_CR_REQ, |w| {
@@ -233,12 +251,12 @@ pub fn parse_connect_response(args: &[u8]) -> Result<ConnectResult> {
 }
 
 /// Single record write request (IODWriteReqHeader + data).
-pub fn write_request(seq: u16, ar_uuid: &Uuid, slot: u16, subslot: u16, index: u16, data: &[u8]) -> Vec<u8> {
+pub fn write_request(seq: u16, ar_uuid: &Uuid, api: u32, slot: u16, subslot: u16, index: u16, data: &[u8]) -> Vec<u8> {
     let mut w = W::new();
     w.block(bt::WRITE_REQ, |w| {
         w.u16(seq)
             .uuid(ar_uuid)
-            .u32(API_0)
+            .u32(api)
             .u16(slot)
             .u16(subslot)
             .zeros(2)
@@ -310,6 +328,7 @@ pub struct IocrReq {
 
 #[derive(Debug, Clone, Default)]
 pub struct ExpectedSub {
+    pub api: u32,
     pub slot: u16,
     pub module_ident: u32,
     pub subslot: u16,
@@ -378,13 +397,13 @@ pub fn parse_connect_request(args: &[u8]) -> Result<ConnectReq> {
             bt::EXPECTED_SUB_REQ => {
                 let napi = r.u16()?;
                 for _ in 0..napi {
-                    r.u32()?;
+                    let api = r.u32()?;
                     let slot = r.u16()?;
                     let module_ident = r.u32()?;
                     r.u16()?;
                     let nsub = r.u16()?;
                     for _ in 0..nsub {
-                        let mut e = ExpectedSub { slot, module_ident, subslot: r.u16()?, ident: r.u32()?, ..Default::default() };
+                        let mut e = ExpectedSub { api, slot, module_ident, subslot: r.u16()?, ident: r.u32()?, ..Default::default() };
                         let props = r.u16()?;
                         let ndesc = if props & 3 == 3 { 2 } else { 1 };
                         for _ in 0..ndesc {
@@ -441,6 +460,7 @@ pub fn connect_response(
 pub struct WriteReq {
     pub seq: u16,
     pub ar_uuid: Uuid,
+    pub api: u32,
     pub slot: u16,
     pub subslot: u16,
     pub index: u16,
@@ -457,7 +477,7 @@ pub fn parse_write_request(args: &[u8]) -> Result<WriteReq> {
     r.skip(2)?;
     let seq = r.u16()?;
     let ar_uuid = r.uuid()?;
-    r.u32()?;
+    let api = r.u32()?;
     let slot = r.u16()?;
     let subslot = r.u16()?;
     r.skip(2)?;
@@ -465,7 +485,7 @@ pub fn parse_write_request(args: &[u8]) -> Result<WriteReq> {
     let len = r.u32()? as usize;
     r.skip(24)?;
     let data = r.take(len)?.to_vec();
-    Ok(WriteReq { seq, ar_uuid, slot, subslot, index, data })
+    Ok(WriteReq { seq, ar_uuid, api, slot, subslot, index, data })
 }
 
 pub fn write_response(req: &WriteReq, status: [u8; 4]) -> Vec<u8> {
@@ -473,7 +493,7 @@ pub fn write_response(req: &WriteReq, status: [u8; 4]) -> Vec<u8> {
     w.block(bt::WRITE_RES, |w| {
         w.u16(req.seq)
             .uuid(&req.ar_uuid)
-            .u32(API_0)
+            .u32(req.api)
             .u16(req.slot)
             .u16(req.subslot)
             .zeros(2)
@@ -540,6 +560,9 @@ impl RtaPdu {
 pub struct AlarmNotification {
     pub high: bool,
     pub alarm_type: u16,
+    /// API of the submodule that raised the alarm (echoed in the acknowledgement).
+    #[serde(default)]
+    pub api: u32,
     pub slot: u16,
     pub subslot: u16,
     pub module_ident: u32,
@@ -629,7 +652,7 @@ impl AlarmNotification {
         let mut w = W::new();
         w.block(if self.high { bt::ALARM_HIGH } else { bt::ALARM_LOW }, |w| {
             w.u16(self.alarm_type)
-                .u32(API_0)
+                .u32(self.api)
                 .u16(self.slot)
                 .u16(self.subslot)
                 .u32(self.module_ident)
@@ -653,10 +676,11 @@ pub fn parse_alarm_notification(data: &[u8]) -> Result<AlarmNotification> {
     let end = (4 + len).min(data.len());
     r.skip(2)?;
     let alarm_type = r.u16()?;
-    let _api = r.u32()?;
+    let api = r.u32()?;
     let mut n = AlarmNotification {
         high: t == bt::ALARM_HIGH,
         alarm_type,
+        api,
         slot: r.u16()?,
         subslot: r.u16()?,
         module_ident: r.u32()?,
@@ -751,7 +775,7 @@ pub fn channel_error_text(t: u16) -> String {
 pub fn alarm_ack(n: &AlarmNotification) -> Vec<u8> {
     let mut w = W::new();
     w.block(if n.high { bt::ALARM_ACK_HIGH } else { bt::ALARM_ACK_LOW }, |w| {
-        w.u16(n.alarm_type).u32(API_0).u16(n.slot).u16(n.subslot).u16(n.specifier).u32(0);
+        w.u16(n.alarm_type).u32(n.api).u16(n.slot).u16(n.subslot).u16(n.specifier).u32(0);
     });
     w.buf
 }

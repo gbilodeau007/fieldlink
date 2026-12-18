@@ -26,6 +26,7 @@ pub mod sub {
     pub const DEV_ID: u8 = 0x03;
     pub const DEV_ROLE: u8 = 0x04;
     pub const DEV_OPTIONS: u8 = 0x05;
+    pub const DEV_INSTANCE: u8 = 0x07;
     pub const CTRL_START: u8 = 0x01;
     pub const CTRL_STOP: u8 = 0x02;
     pub const CTRL_SIGNAL: u8 = 0x03;
@@ -45,6 +46,9 @@ pub struct DcpDevice {
     pub netmask: Ipv4Addr,
     pub gateway: Ipv4Addr,
     pub role: u8,
+    /// DeviceInstance (DCP option 2/7), part of the RPC object UUID. None = not reported.
+    #[serde(default)]
+    pub instance: Option<u16>,
 }
 
 impl Default for DcpDevice {
@@ -59,6 +63,7 @@ impl Default for DcpDevice {
             netmask: Ipv4Addr::UNSPECIFIED,
             gateway: Ipv4Addr::UNSPECIFIED,
             role: 0,
+            instance: None,
         }
     }
 }
@@ -195,6 +200,7 @@ pub fn device_from_identify(pdu: &DcpPdu) -> DcpDevice {
                 d.device_id = u16::from_be_bytes([v[2], v[3]]);
             }
             (opt::DEVICE, sub::DEV_ROLE) if !v.is_empty() => d.role = v[0],
+            (opt::DEVICE, sub::DEV_INSTANCE) if v.len() >= 2 => d.instance = Some(u16::from_be_bytes([v[0], v[1]])),
             (opt::IP, sub::IP_PARAM) => {
                 d.ip = ip_at(v, 0);
                 d.netmask = ip_at(v, 4);

@@ -29,10 +29,10 @@ fn connect_exchange_and_release() {
     let mut entry = DeviceEntry::new(&gsd, "DAP_1", "sim-dev-1", Ipv4Addr::new(192, 168, 0, 10));
     entry.reduction_ratio = 4; // 4 ms
     entry.slots = vec![
-        SlotEntry { slot: 1, module_id: "IDM_DO16".into() },
-        SlotEntry { slot: 2, module_id: "IDM_DI16".into() },
-        SlotEntry { slot: 3, module_id: "IDM_AO4".into() },
-        SlotEntry { slot: 4, module_id: "IDM_DIO32".into() },
+        SlotEntry::new(1, "IDM_DO16"),
+        SlotEntry::new(2, "IDM_DI16"),
+        SlotEntry::new(3, "IDM_AO4"),
+        SlotEntry::new(4, "IDM_DIO32"),
     ];
     // Edit "Output range" (byte 2) of AO4's record 1 to 2 (+/-10 V).
     let rec = gsd.module("IDM_AO4").unwrap().submodules[0].records[0].clone();
@@ -54,6 +54,8 @@ fn connect_exchange_and_release() {
             vendor_id: gsd.vendor_id,
             device_id: gsd.device_id,
             type_name: "sim".into(),
+            instance: 1,
+            report_instance: true,
         },
     );
     let ctrl_ip = Ipv4Addr::new(192, 168, 0, 1);

@@ -7,6 +7,9 @@ Version 1 (Windows 11):
 
 - Load GSDML files into a catalog (DAPs, modules, IO data items, parameter records).
 - Build a project: devices, names of station, IP addresses, modules per slot, cycle time.
+  Modules with selectable subslots (drive telegrams, e.g. SINAMICS "Speed drive" with
+  Standard telegram 1) get a picker per subslot; profile APIs such as 0x3A00 are handled.
+  PROFIsafe telegrams are listed but not supported.
   Unsaved changes are marked with "*" in the title; New, Open and Quit (menu or window close
   button) ask whether to save them first. Shortcuts: Ctrl+N new, Ctrl+O open, Ctrl+S save,
   Ctrl+Shift+S save as (Cmd on macOS). File > Open recent lists the last 8 projects opened or

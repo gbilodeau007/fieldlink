@@ -205,6 +205,54 @@ pub fn parse_ndr_response(body: &[u8], le: bool) -> Result<([u8; 4], &[u8])> {
     Ok((status, args))
 }
 
+/// DCE/RPC reject and fault status codes (nca_s_*).
+pub mod nca {
+    pub const COMM_FAILURE: u32 = 0x1C01_0001;
+    pub const OP_RANGE_ERROR: u32 = 0x1C01_0002;
+    pub const UNKNOWN_INTERFACE: u32 = 0x1C01_0003;
+    pub const WRONG_BOOT_TIME: u32 = 0x1C01_0006;
+    pub const YOU_CRASHED: u32 = 0x1C01_0009;
+    pub const PROTOCOL_ERROR: u32 = 0x1C01_000B;
+    pub const OUT_ARGS_TOO_BIG: u32 = 0x1C01_0013;
+    pub const SERVER_TOO_BUSY: u32 = 0x1C01_0014;
+    pub const UNSUPPORTED_TYPE: u32 = 0x1C01_0017;
+}
+
+/// An RPC reject or fault from the peer, before any IO-level processing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RpcReject {
+    pub fault: bool,
+    pub code: u32,
+}
+
+impl RpcReject {
+    /// Decode the 4-byte status of a reject/fault body (in the packet's byte order).
+    pub fn from_body(fault: bool, body: &[u8], le: bool) -> Self {
+        let code = if body.len() >= 4 { read_u32(body, 0, le) } else { 0 };
+        RpcReject { fault, code }
+    }
+}
+
+impl std::fmt::Display for RpcReject {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let what = match self.code {
+            nca::COMM_FAILURE => "communication failure",
+            nca::OP_RANGE_ERROR => "operation not supported",
+            nca::UNKNOWN_INTERFACE => "unknown interface: the device does not accept this RPC object/interface UUID",
+            nca::WRONG_BOOT_TIME => "wrong server boot time",
+            nca::YOU_CRASHED => "device lost the call state",
+            nca::PROTOCOL_ERROR => "RPC protocol error",
+            nca::OUT_ARGS_TOO_BIG => "response too large",
+            nca::SERVER_TOO_BUSY => "device too busy",
+            nca::UNSUPPORTED_TYPE => "unsupported packet type",
+            _ => "unknown status",
+        };
+        write!(f, "RPC {} 0x{:08X} ({what})", if self.fault { "fault" } else { "reject" }, self.code)
+    }
+}
+
+impl std::error::Error for RpcReject {}
+
 /// Human readable error status (ErrorCode, ErrorDecode, ErrorCode1, ErrorCode2).
 pub fn status_text(s: [u8; 4]) -> String {
     if s == [0; 4] {

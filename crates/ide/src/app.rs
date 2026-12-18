@@ -6,7 +6,7 @@ mod unsaved;
 
 use crate::library;
 use eframe::egui::{self, Color32, RichText};
-use fieldlink_core::config::{DeviceConfig, DeviceEntry, SlotEntry};
+use fieldlink_core::config::{DeviceConfig, DeviceEntry};
 use fieldlink_core::controller::{alarm_file_for, load_alarm_file, save_alarm_file, Controller, DeviceRt, DeviceState, LogLine, Network};
 use fieldlink_core::dcp::{self, DcpDevice};
 use fieldlink_core::gsd::{DataItem, GsdFile};
@@ -328,6 +328,8 @@ impl App {
                             vendor_id: c.vendor_id,
                             device_id: c.device_id,
                             type_name: c.type_name.clone(),
+                            instance: 1,
+                            report_instance: true,
                         },
                     ));
                 }
@@ -742,9 +744,8 @@ impl App {
         });
         match free {
             Some(s) => {
-                let e = &mut self.project.devices[i];
-                e.slots.push(SlotEntry { slot: s, module_id: module_id.into() });
-                e.slots.sort_by_key(|x| x.slot);
+                let g = g.clone();
+                self.project.devices[i].plug_module(&g, s, Some(module_id));
                 self.dirty = true;
             }
             None => self.msg("no free slot allows this module"),
@@ -851,27 +852,76 @@ impl App {
                             }
                         });
                     });
-                    match cur.as_ref().and_then(|m| g.module(m)) {
-                        Some(m) => {
+                    let plugged = e.slots.iter().find(|s| s.slot == slot).cloned();
+                    match (cur.as_ref().and_then(|m| g.module(m)), &plugged) {
+                        (Some(m), Some(p)) => {
+                            let subs = e.slot_submodules(&g, p);
+                            let (i, o) = subs.iter().fold((0, 0), |(i, o), s| (i + s.input_len(), o + s.output_len()));
                             ui.label(format!("0x{:08X}", m.module_ident));
-                            ui.label(m.input_len().to_string());
-                            ui.label(m.output_len().to_string());
-                            total_in += m.input_len();
-                            total_out += m.output_len();
+                            ui.label(i.to_string());
+                            ui.label(o.to_string());
+                            total_in += i;
+                            total_out += o;
                         }
-                        None => {
+                        _ => {
                             ui.label("");
                             ui.label("");
                             ui.label("");
                         }
                     }
                     ui.end_row();
-                    if sel != cur {
-                        e.slots.retain(|s| s.slot != slot);
-                        if let Some(m) = sel {
-                            e.slots.push(SlotEntry { slot, module_id: m });
-                            e.slots.sort_by_key(|s| s.slot);
+
+                    // Selectable subslots of the module (e.g. drive telegrams).
+                    if let (Some(m), true) = (cur.as_ref().and_then(|m| g.module(m)), sel == cur) {
+                        for ss in m.selectable_subslots() {
+                            let cur_sub = e.submodule_in(slot, ss).map(str::to_string);
+                            let mut sel_sub = cur_sub.clone();
+                            let def = cur_sub.as_deref().and_then(|id| g.submodule(id));
+                            ui.label("");
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("↳ subslot {ss}")).weak());
+                                let name = def.map(|d| d.name.clone()).unwrap_or_else(|| "(empty)".into());
+                                ui.add_enabled_ui(editable, |ui| {
+                                    egui::ComboBox::from_id_salt(("subslot", slot, ss)).selected_text(name).width(260.0).show_ui(
+                                        ui,
+                                        |ui| {
+                                            ui.selectable_value(&mut sel_sub, None, "(empty)");
+                                            for id in m.allowed_in(ss) {
+                                                let Some(d) = g.submodule(id) else { continue };
+                                                let label = format!("{}  [I{} O{}]", d.name, d.input_len(), d.output_len());
+                                                if d.profisafe {
+                                                    // F-parameters (PROFIsafe) are not supported.
+                                                    ui.add_enabled(false, egui::Button::selectable(false, label))
+                                                        .on_disabled_hover_text("PROFIsafe telegrams are not supported");
+                                                } else {
+                                                    ui.selectable_value(&mut sel_sub, Some(id.to_string()), label);
+                                                }
+                                            }
+                                        },
+                                    );
+                                });
+                            });
+                            match def {
+                                Some(d) => {
+                                    ui.label(format!("0x{:08X}", d.ident));
+                                    ui.label(d.input_len().to_string());
+                                    ui.label(d.output_len().to_string());
+                                }
+                                None => {
+                                    ui.label("");
+                                    ui.label("");
+                                    ui.label("");
+                                }
+                            }
+                            ui.end_row();
+                            if sel_sub != cur_sub {
+                                e.plug_submodule(slot, ss, sel_sub.as_deref());
+                                changed = true;
+                            }
                         }
+                    }
+                    if sel != cur {
+                        e.plug_module(&g, slot, sel.as_deref());
                         changed = true;
                     }
                 }

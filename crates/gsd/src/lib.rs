@@ -343,6 +343,12 @@ pub struct SubmoduleDef {
     pub id: String,
     pub name: String,
     pub ident: u32,
+    /// Application process identifier: 0, or a profile API such as 0x3A00 (drives).
+    #[serde(default)]
+    pub api: u32,
+    /// PROFIsafe submodule: needs F-parameters, which are not supported.
+    #[serde(default)]
+    pub profisafe: bool,
     /// Subslot the submodule is fixed in (1 if not specified).
     pub subslot: u16,
     pub inputs: Vec<DataItem>,
@@ -365,6 +371,15 @@ pub struct ModuleRef {
     pub allowed_in_slots: Vec<u16>,
     pub used_in_slots: Vec<u16>,
     pub fixed_in_slots: Vec<u16>,
+}
+
+/// A submodule that can be plugged into a subslot of a module (UseableSubmodules).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubmoduleRef {
+    pub target: String,
+    pub allowed_in_subslots: Vec<u16>,
+    /// Plugged by default in these subslots (UsedInSubslots).
+    pub used_in_subslots: Vec<u16>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -395,9 +410,24 @@ pub struct Module {
     pub info: String,
     pub module_ident: u32,
     pub submodules: Vec<SubmoduleDef>,
+    /// Submodules the user chooses per subslot (not fixed in place), e.g. drive telegrams.
+    #[serde(default)]
+    pub selectable: Vec<SubmoduleRef>,
 }
 
 impl Module {
+    /// Subslots that take a user-chosen submodule, in order.
+    pub fn selectable_subslots(&self) -> Vec<u16> {
+        let mut v: Vec<u16> = self.selectable.iter().flat_map(|r| r.allowed_in_subslots.iter().copied()).collect();
+        v.retain(|s| !self.submodules.iter().any(|f| f.subslot == *s));
+        v.sort();
+        v.dedup();
+        v
+    }
+    /// Submodule ids allowed in a subslot.
+    pub fn allowed_in(&self, subslot: u16) -> Vec<&str> {
+        self.selectable.iter().filter(|r| r.allowed_in_subslots.contains(&subslot)).map(|r| r.target.as_str()).collect()
+    }
     pub fn input_len(&self) -> usize {
         self.submodules.iter().map(|s| s.input_len()).sum()
     }
@@ -416,6 +446,9 @@ pub struct GsdFile {
     pub info: String,
     pub daps: Vec<Dap>,
     pub modules: Vec<Module>,
+    /// Pluggable submodule definitions (SubmoduleList), for [`Module::selectable`].
+    #[serde(default)]
+    pub submodules: Vec<SubmoduleDef>,
 }
 
 impl GsdFile {
@@ -482,6 +515,7 @@ impl GsdFile {
                     info: module_info(n, &texts),
                     module_ident: attr_num(n, "ModuleIdentNumber").unwrap_or(0) as u32,
                     submodules: parse_submodule_set(n, &texts, &pool),
+                    selectable: parse_selectable(n),
                 });
             }
         }
@@ -495,6 +529,11 @@ impl GsdFile {
             info,
             daps,
             modules,
+            submodules: {
+                let mut v: Vec<SubmoduleDef> = pool.into_values().collect();
+                v.sort_by(|a, b| a.id.cmp(&b.id));
+                v
+            },
         })
     }
 
@@ -503,6 +542,10 @@ impl GsdFile {
     }
     pub fn module(&self, id: &str) -> Option<&Module> {
         self.modules.iter().find(|m| m.id == id)
+    }
+    /// A pluggable submodule definition by id.
+    pub fn submodule(&self, id: &str) -> Option<&SubmoduleDef> {
+        self.submodules.iter().find(|s| s.id == id)
     }
 }
 
@@ -683,6 +726,19 @@ fn parse_submodule_set(n: Node, texts: &Texts, pool: &HashMap<String, SubmoduleD
     subs
 }
 
+/// UseableSubmodules entries that are not fixed in a subslot.
+fn parse_selectable(n: Node) -> Vec<SubmoduleRef> {
+    let Some(us) = child(n, "UseableSubmodules") else { return vec![] };
+    children(us, "SubmoduleItemRef")
+        .filter(|r| r.attribute("FixedInSubslots").is_none())
+        .map(|r| SubmoduleRef {
+            target: r.attribute("SubmoduleItemTarget").unwrap_or("").to_string(),
+            allowed_in_subslots: parse_list(r.attribute("AllowedInSubslots").unwrap_or("")),
+            used_in_subslots: parse_list(r.attribute("UsedInSubslots").unwrap_or("")),
+        })
+        .collect()
+}
+
 fn parse_submodule(n: Node, texts: &Texts) -> SubmoduleDef {
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
@@ -708,6 +764,8 @@ fn parse_submodule(n: Node, texts: &Texts) -> SubmoduleDef {
             .map(|x| texts.of(x))
             .unwrap_or_default(),
         ident: attr_num(n, "SubmoduleIdentNumber").unwrap_or(0) as u32,
+        api: attr_num(n, "API").unwrap_or(0) as u32,
+        profisafe: matches!(n.attribute("PROFIsafeSupported"), Some("true" | "1")),
         subslot: parse_list(n.attribute("FixedInSubslots").unwrap_or("1")).first().copied().unwrap_or(1),
         inputs,
         outputs,

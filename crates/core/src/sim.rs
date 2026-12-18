@@ -28,6 +28,11 @@ pub struct SimConfig {
     pub vendor_id: u16,
     pub device_id: u16,
     pub type_name: String,
+    /// Device instance: the RPC object UUID must carry it, else requests are rejected
+    /// with "unknown interface" like real devices do.
+    pub instance: u16,
+    /// Report the instance in DCP identify responses (not all devices do).
+    pub report_instance: bool,
 }
 
 struct SimAr {
@@ -150,6 +155,7 @@ impl SimDevice {
         let n = AlarmNotification {
             high: a.high,
             alarm_type,
+            api: exp.api,
             slot: a.slot,
             subslot: a.subslot,
             module_ident: exp.module_ident,
@@ -277,6 +283,9 @@ fn dcp_identify(d: &SimDevice, p: &dcp::DcpPdu) {
     id.extend_from_slice(&st.cfg.device_id.to_be_bytes());
     push(opt::DEVICE, sub::DEV_ID, &id);
     push(opt::DEVICE, sub::DEV_ROLE, &[0x01, 0x00]);
+    if st.cfg.report_instance {
+        push(opt::DEVICE, sub::DEV_INSTANCE, &st.cfg.instance.to_be_bytes());
+    }
     let mut ip = st.cfg.ip.octets().to_vec();
     ip.extend_from_slice(&st.cfg.netmask.octets());
     ip.extend_from_slice(&st.gateway.octets());
@@ -343,6 +352,19 @@ fn udp_loop(d: Arc<SimDevice>) {
         if h.ptype != ptype::REQUEST || h.interface != uuid::DEVICE_INTERFACE {
             continue;
         }
+        let object = {
+            let st = d.state.lock();
+            uuid::object_uuid(st.cfg.instance, st.cfg.device_id, st.cfg.vendor_id)
+        };
+        if h.object != object {
+            let mut st = d.state.lock();
+            st.log.push(format!("RPC to unknown object {} rejected", h.object));
+            drop(st);
+            let code = rpc::nca::UNKNOWN_INTERFACE;
+            let body = if h.little_endian() { code.to_le_bytes() } else { code.to_be_bytes() };
+            let _ = d.udp.send_to(&RpcHeader::response_to(&h, ptype::REJECT).encode(&body), src);
+            continue;
+        }
         let le = h.little_endian();
         let Ok((args_max, args)) = rpc::parse_ndr_request(body, le) else { continue };
         let (status, out, after) = handle_request(&d, h.opnum, args, *src.ip());
@@ -380,6 +402,12 @@ fn handle_request(d: &Arc<SimDevice>, op: u16, args: &[u8], from: Ipv4Addr) -> (
             let res = blocks::connect_response(&req, &d.mac, input.frame_id, out_fid, SIM_ALARM_REF);
             let mut st = d.state.lock();
             st.log.push(format!("connect from {} ({} submodules)", req.controller_name, req.expected.len()));
+            for e in &req.expected {
+                st.log.push(format!(
+                    "expected {}/{} api 0x{:04X} ident 0x{:08X} in {} out {}",
+                    e.slot, e.subslot, e.api, e.ident, e.input_len, e.output_len
+                ));
+            }
             st.ar = Some(SimAr {
                 controller_ip: from,
                 input_frame_id: input.frame_id,
@@ -436,7 +464,7 @@ fn send_app_ready(d: Arc<SimDevice>) {
             let Some(ar) = st.ar.as_ref() else { return };
             let args = blocks::control_block(bt::APP_READY_REQ, &ar.req.ar_uuid, ar.req.session_key, cmd::APPLICATION_READY);
             let h = RpcHeader::request(
-                uuid::object_uuid(1, st.cfg.device_id, st.cfg.vendor_id),
+                uuid::object_uuid(st.cfg.instance, st.cfg.device_id, st.cfg.vendor_id),
                 uuid::CONTROLLER_INTERFACE,
                 Uuid::random(),
                 0,

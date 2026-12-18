@@ -1,7 +1,7 @@
 //! Project model (saved as JSON) and its resolution against loaded GSDML files
 //! into a concrete device configuration with a cyclic data layout.
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use fieldlink_gsd::{DataItem, GsdFile, ParamRecord, SubmoduleDef};
 use serde::{Deserialize, Serialize};
 use std::net::Ipv4Addr;
@@ -123,6 +123,22 @@ impl Project {
 pub struct SlotEntry {
     pub slot: u16,
     pub module_id: String,
+    /// Submodules chosen for the module's selectable subslots (e.g. drive telegrams).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subslots: Vec<SubslotEntry>,
+}
+
+impl SlotEntry {
+    pub fn new(slot: u16, module_id: impl Into<String>) -> SlotEntry {
+        SlotEntry { slot, module_id: module_id.into(), subslots: vec![] }
+    }
+}
+
+/// A submodule plugged into a selectable subslot.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubslotEntry {
+    pub subslot: u16,
+    pub submodule_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -177,6 +193,21 @@ fn d_rtc() -> u8 {
     2
 }
 
+/// Default submodule choices of a module (UsedInSubslots), if the GSDML names any.
+pub fn default_subslots(gsd: &GsdFile, module_id: &str) -> Vec<SubslotEntry> {
+    let Some(m) = gsd.module(module_id) else { return vec![] };
+    let mut v = Vec::new();
+    for r in &m.selectable {
+        for &ss in &r.used_in_subslots {
+            if !v.iter().any(|e: &SubslotEntry| e.subslot == ss) {
+                v.push(SubslotEntry { subslot: ss, submodule_id: r.target.clone() });
+            }
+        }
+    }
+    v.sort_by_key(|e| e.subslot);
+    v
+}
+
 impl DeviceEntry {
     pub fn new(gsd: &GsdFile, dap_id: &str, station_name: &str, ip: Ipv4Addr) -> DeviceEntry {
         let mut e = DeviceEntry {
@@ -198,7 +229,7 @@ impl DeviceEntry {
             for r in &dap.useable_modules {
                 for &s in r.fixed_in_slots.iter().chain(r.used_in_slots.iter()) {
                     if !e.slots.iter().any(|x| x.slot == s) {
-                        e.slots.push(SlotEntry { slot: s, module_id: r.target.clone() });
+                        e.slots.push(SlotEntry { slot: s, module_id: r.target.clone(), subslots: default_subslots(gsd, &r.target) });
                     }
                 }
             }
@@ -220,20 +251,65 @@ impl DeviceEntry {
         self.slots.iter().find(|s| s.slot == slot).map(|s| s.module_id.clone())
     }
 
+    /// Plug a module into a slot (None = empty it), with its default submodules.
+    pub fn plug_module(&mut self, gsd: &GsdFile, slot: u16, module_id: Option<&str>) {
+        self.slots.retain(|s| s.slot != slot);
+        if let Some(m) = module_id {
+            self.slots.push(SlotEntry { slot, module_id: m.into(), subslots: default_subslots(gsd, m) });
+            self.slots.sort_by_key(|s| s.slot);
+        }
+        self.prune_records(gsd);
+    }
+
+    /// Choose the submodule of a selectable subslot (None = leave it empty). Parameter
+    /// edits of the submodule it replaces are dropped.
+    pub fn plug_submodule(&mut self, slot: u16, subslot: u16, submodule_id: Option<&str>) {
+        let Some(e) = self.slots.iter_mut().find(|s| s.slot == slot) else { return };
+        e.subslots.retain(|s| s.subslot != subslot);
+        if let Some(id) = submodule_id {
+            e.subslots.push(SubslotEntry { subslot, submodule_id: id.into() });
+            e.subslots.sort_by_key(|s| s.subslot);
+        }
+        self.records.retain(|o| !(o.slot == slot && o.subslot == subslot));
+    }
+
+    /// Submodule chosen for a selectable subslot.
+    pub fn submodule_in(&self, slot: u16, subslot: u16) -> Option<&str> {
+        let e = self.slots.iter().find(|s| s.slot == slot)?;
+        e.subslots.iter().find(|s| s.subslot == subslot).map(|s| s.submodule_id.as_str())
+    }
+
+    /// Submodules of a plugged module: the fixed ones plus the chosen ones, by subslot.
+    pub fn slot_submodules(&self, gsd: &GsdFile, e: &SlotEntry) -> Vec<SubmoduleDef> {
+        let Some(m) = gsd.module(&e.module_id) else { return vec![] };
+        let mut subs = m.submodules.clone();
+        for c in &e.subslots {
+            // Only submodules the module allows in that subslot, and not over a fixed one.
+            if !m.allowed_in(c.subslot).contains(&c.submodule_id.as_str()) || subs.iter().any(|s| s.subslot == c.subslot) {
+                continue;
+            }
+            if let Some(def) = gsd.submodule(&c.submodule_id) {
+                let mut d = def.clone();
+                d.subslot = c.subslot;
+                subs.push(d);
+            }
+        }
+        subs.sort_by_key(|s| s.subslot);
+        subs
+    }
+
     /// All plugged submodules with their GSDML definitions: (slot, module id, submodule).
-    pub fn submodules<'g>(&self, gsd: &'g GsdFile) -> Vec<(u16, String, &'g SubmoduleDef)> {
+    pub fn submodules(&self, gsd: &GsdFile) -> Vec<(u16, String, SubmoduleDef)> {
         let mut out = Vec::new();
         let Some(dap) = gsd.dap(&self.dap_id) else { return out };
         for s in &dap.submodules {
-            out.push((dap.fixed_in_slot, dap.id.clone(), s));
+            out.push((dap.fixed_in_slot, dap.id.clone(), s.clone()));
         }
         let mut slots = self.slots.clone();
         slots.sort_by_key(|s| s.slot);
         for e in slots.iter().filter(|e| e.slot != dap.fixed_in_slot) {
-            if let Some(m) = gsd.module(&e.module_id) {
-                for s in &m.submodules {
-                    out.push((e.slot, m.id.clone(), s));
-                }
+            for s in self.slot_submodules(gsd, e) {
+                out.push((e.slot, e.module_id.clone(), s));
             }
         }
         out
@@ -279,6 +355,7 @@ impl DeviceEntry {
 #[derive(Debug, Clone)]
 pub struct SubslotCfg {
     pub subslot: u16,
+    pub api: u32,
     pub ident: u32,
     pub name: String,
     pub inputs: Vec<DataItem>,
@@ -293,6 +370,7 @@ impl SubslotCfg {
     fn from_def(d: &SubmoduleDef, e: &DeviceEntry, slot: u16, module_id: &str) -> Self {
         SubslotCfg {
             subslot: d.subslot,
+            api: d.api,
             ident: d.ident,
             name: d.name.clone(),
             inputs: d.inputs.clone(),
@@ -364,7 +442,13 @@ impl DeviceConfig {
                 slot: s.slot,
                 module_ident: m.module_ident,
                 name: m.name.clone(),
-                subslots: m.submodules.iter().map(|d| SubslotCfg::from_def(d, e, s.slot, &m.id)).collect(),
+                subslots: {
+                    let subs = e.slot_submodules(gsd, s);
+                    if let Some(f) = subs.iter().find(|d| d.profisafe) {
+                        bail!("slot {} subslot {}: {} is a PROFIsafe submodule, which is not supported", s.slot, f.subslot, f.name);
+                    }
+                    subs.iter().map(|d| SubslotCfg::from_def(d, e, s.slot, &m.id)).collect()
+                },
             });
         }
         Ok(DeviceConfig {
@@ -398,6 +482,7 @@ impl DeviceConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DataObj {
+    pub api: u32,
     pub slot: u16,
     pub subslot: u16,
     pub offset: usize,
@@ -407,6 +492,7 @@ pub struct DataObj {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IocsObj {
+    pub api: u32,
     pub slot: u16,
     pub subslot: u16,
     pub offset: usize,
@@ -441,13 +527,13 @@ impl IoLayout {
         // Input CR: input data (and data-less submodules), then IOCS for outputs.
         for (s, ss) in cfg.subslots() {
             if ss.input_len > 0 || ss.output_len == 0 {
-                input.objects.push(DataObj { slot: s.slot, subslot: ss.subslot, offset: off, len: ss.input_len });
+                input.objects.push(DataObj { api: ss.api, slot: s.slot, subslot: ss.subslot, offset: off, len: ss.input_len });
                 off += ss.input_len + 1;
             }
         }
         for (s, ss) in cfg.subslots() {
             if ss.output_len > 0 {
-                input.iocs.push(IocsObj { slot: s.slot, subslot: ss.subslot, offset: off });
+                input.iocs.push(IocsObj { api: ss.api, slot: s.slot, subslot: ss.subslot, offset: off });
                 off += 1;
             }
         }
@@ -456,12 +542,12 @@ impl IoLayout {
         off = 0;
         for (s, ss) in cfg.subslots() {
             if ss.output_len > 0 {
-                output.objects.push(DataObj { slot: s.slot, subslot: ss.subslot, offset: off, len: ss.output_len });
+                output.objects.push(DataObj { api: ss.api, slot: s.slot, subslot: ss.subslot, offset: off, len: ss.output_len });
                 off += ss.output_len + 1;
             }
         }
         for o in &input.objects {
-            output.iocs.push(IocsObj { slot: o.slot, subslot: o.subslot, offset: off });
+            output.iocs.push(IocsObj { api: o.api, slot: o.slot, subslot: o.subslot, offset: off });
             off += 1;
         }
         output.data_length = off.max(MIN_CSDU);

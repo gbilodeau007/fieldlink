@@ -15,8 +15,8 @@ fn save_load_and_resolve() {
     let gsd = GsdFile::parse(xml, "sim.xml").unwrap();
     let mut entry = DeviceEntry::new(&gsd, "DAP_1", "dev-a", Ipv4Addr::new(192, 168, 0, 10));
     entry.slots = vec![
-        SlotEntry { slot: 1, module_id: "IDM_DIO32".into() },
-        SlotEntry { slot: 2, module_id: "IDM_DI16".into() },
+        SlotEntry::new(1, "IDM_DIO32"),
+        SlotEntry::new(2, "IDM_DI16"),
     ];
     let mut p = Project::default();
     p.devices.push(entry);
