@@ -1,11 +1,12 @@
-# Builds and tests FieldLink on Windows and produces the installer
-# (dist\FieldLink-Setup-<version>.exe) with installer\build-installer.ps1.
+# Builds and tests FieldLink and packages it:
+#  - Windows: dist\FieldLink-Setup-<version>.exe (installer\build-installer.ps1)
+#  - Linux:   dist/fieldlink_<version>_amd64.deb and a .tar.gz (installer/build-linux.sh)
 #
-#  - Every push and pull request: test, build, upload the installer as a run artifact.
+#  - Every push and pull request: test, build, upload the packages as run artifacts.
 #  - A tag "v<version>" (matching the version in Cargo.toml): also publish a GitHub
-#    release with the installer attached.
+#    release with all packages attached.
 #
-# Code signing is optional and never runs for pull requests. Configure one of:
+# Windows code signing is optional and never runs for pull requests. Configure one of:
 #  - Azure Artifact Signing (OIDC login, no stored secret key):
 #      repository variables ARTIFACT_SIGNING_ENDPOINT (https://<region>.codesigning.azure.net),
 #      ARTIFACT_SIGNING_ACCOUNT, ARTIFACT_SIGNING_PROFILE, and secrets AZURE_CLIENT_ID,
@@ -32,10 +33,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
     permissions:
-      contents: write   # create the release on tags
+      contents: read
       id-token: write   # Azure OIDC login for Artifact Signing
     env:
       CARGO_TERM_COLOR: always
@@ -64,12 +65,6 @@ jobs:
           rustup default stable-x86_64-pc-windows-gnu
           rustc --version
       - uses: Swatinem/rust-cache@v2
-
-      - name: Check tag matches the version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} does not match the version $v in Cargo.toml" }
 
       - name: Test
         run: |
@@ -133,15 +128,89 @@ jobs:
           path: dist/FieldLink-Setup-*.exe
           if-no-files-found: error
 
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $setup = Get-ChildItem dist\FieldLink-Setup-*.exe | Select-Object -First 1
-          gh release create "${{ github.ref_name }}" $setup.FullName --title "FieldLink ${{ github.ref_name }}" --generate-notes
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Remove signing certificate
         if: always() && env.FIELDLINK_SIGN_CERT != ''
         run: Remove-Item "Cert:\CurrentUser\My\$env:FIELDLINK_SIGN_CERT" -DeleteKey -ErrorAction SilentlyContinue
+
+  linux:
+    # 22.04: the oldest supported Ubuntu runner, so the binary's glibc requirement
+    # (2.35) covers current Debian, Ubuntu and Raspberry Pi OS releases.
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libgl1-mesa-dev libwayland-dev libx11-dev \
+            xvfb libgl1-mesa-dri libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libcap2-bin \
+            libvulkan1 mesa-vulkan-drivers libegl1 libegl-mesa0
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Test raw Ethernet (AF_PACKET, as root)
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E
+        run: cargo test -p fieldlink-net --locked -- --ignored
+
+      - name: Build packages
+        run: ./installer/build-linux.sh
+
+      - name: Check the .deb
+        run: |
+          deb=$(ls dist/fieldlink_*_amd64.deb)
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+          sudo apt-get install -y "./$deb"
+          getcap /usr/bin/fieldlink | grep -q cap_net_raw
+          test -f /usr/share/applications/fieldlink.desktop
+          test -f /usr/share/icons/hicolor/256x256/apps/fieldlink.png
+          # The app starts and keeps running (killed by timeout = exit 124).
+          set +e
+          xvfb-run -a -s "-screen 0 1280x800x24" timeout 15 fieldlink > app.log 2>&1
+          code=$?
+          set -e
+          cat app.log
+          test "$code" = 124 || { echo "fieldlink exited early with $code"; exit 1; }
+          sudo apt-get remove -y fieldlink
+          test ! -e /usr/bin/fieldlink
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: FieldLink-Linux
+          path: |
+            dist/fieldlink_*.deb
+            dist/fieldlink-*.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tag matches the version
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          [ "v$v" = "${{ github.ref_name }}" ] || { echo "Tag ${{ github.ref_name }} does not match the version $v in Cargo.toml"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l packages
+          gh release create "${{ github.ref_name }}" packages/* --title "FieldLink ${{ github.ref_name }}" --generate-notes

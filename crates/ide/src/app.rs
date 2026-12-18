@@ -1308,7 +1308,10 @@ impl eframe::App for App {
             egui::Window::new("About FieldLink IDE").open(&mut self.show_about).collapsible(false).show(&ctx, |ui| {
                 ui.label(format!("FieldLink IDE {}", env!("CARGO_PKG_VERSION")));
                 ui.label("IO controller and configuration tool for real-time Ethernet devices described by GSDML.");
+                #[cfg(windows)]
                 ui.label("Raw Ethernet on Windows requires Npcap (npcap.com).");
+                #[cfg(target_os = "linux")]
+                ui.label("Raw Ethernet on Linux needs the CAP_NET_RAW capability (set by the .deb package).");
             });
         }
     }

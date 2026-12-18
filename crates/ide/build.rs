@@ -3,6 +3,8 @@
 //! MinGW binutils); without it the exe is built without an icon and a warning.
 //! The same resource carries the version info shown in the file's Properties >
 //! Details, taken from Cargo.toml.
+//!
+//! Other targets (Linux): write the icon as PNG files for the desktop entry.
 
 #[path = "src/icon_art.rs"]
 mod icon_art;
@@ -15,10 +17,14 @@ fn main() {
     println!("cargo:rerun-if-changed=src/icon_art.rs");
     println!("cargo:rerun-if-env-changed=WINDRES");
     println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        // Linux: PNG icons for the desktop entry (picked up by the packaging script).
+        for size in [16, 24, 32, 48, 64, 128, 256] {
+            std::fs::write(out.join(format!("fieldlink-{size}.png")), icon_art::png(size)).expect("write icon");
+        }
         return;
     }
-    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let ico = out.join("fieldlink.ico");
     std::fs::write(&ico, icon_art::ico(&[16, 20, 24, 32, 40, 48, 64, 256])).expect("write icon");
 

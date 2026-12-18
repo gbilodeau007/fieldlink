@@ -73,7 +73,14 @@ impl PacketLink {
             }
             let fd = libc::socket(libc::AF_PACKET, libc::SOCK_RAW, ETH_P_ALL.to_be() as i32);
             if fd < 0 {
-                return Err(io::Error::last_os_error());
+                let e = io::Error::last_os_error();
+                if e.kind() == io::ErrorKind::PermissionDenied {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        permission_hint(),
+                    ));
+                }
+                return Err(e);
             }
             let mut sll: libc::sockaddr_ll = std::mem::zeroed();
             sll.sll_family = libc::AF_PACKET as u16;
@@ -169,5 +176,51 @@ impl FrameLink for PacketLink {
                 return Ok(None);
             }
         }
+    }
+}
+
+/// What to do when raw sockets are refused.
+fn permission_hint() -> String {
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "fieldlink".into());
+    format!(
+        "raw Ethernet needs the CAP_NET_RAW capability. Grant it once with:\n  sudo setcap cap_net_raw+ep {exe}\n(the .deb package does this when it installs), or run as root."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Send a frame on the loopback interface and receive it back. Needs CAP_NET_RAW,
+    /// so it is ignored by default; CI runs it as root.
+    #[test]
+    #[ignore = "needs CAP_NET_RAW (run as root)"]
+    fn loopback_frame_roundtrip() {
+        let lo = AdapterInfo { name: "lo".into(), description: "lo".into(), mac: [0; 6], ipv4: None, prefix_len: 0 };
+        let link = PacketLink::open(&lo).expect("open AF_PACKET on lo");
+        let mut frame = vec![0u8; 60];
+        frame[..6].copy_from_slice(&[0, 0, 0, 0, 0, 0]);
+        frame[6..12].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
+        frame[12..14].copy_from_slice(&0x8892u16.to_be_bytes());
+        frame[14..18].copy_from_slice(&[0xFE, 0xFE, 0xA5, 0x5A]);
+        link.send(&frame).unwrap();
+        let t = std::time::Instant::now();
+        let mut got = None;
+        while t.elapsed() < Duration::from_secs(3) {
+            if let Some(f) = link.recv(Duration::from_millis(200)).unwrap() {
+                if f.get(14..18) == Some(&[0xFE, 0xFE, 0xA5, 0x5A]) {
+                    got = Some(f);
+                    break;
+                }
+            }
+        }
+        assert_eq!(got.as_deref().map(|f| &f[..18]), Some(&frame[..18]));
+    }
+
+    #[test]
+    fn lists_adapters_without_privileges() {
+        // getifaddrs needs no privileges; loopback is filtered out.
+        let list = list_adapters().unwrap();
+        assert!(list.iter().all(|a| a.name != "lo"));
     }
 }

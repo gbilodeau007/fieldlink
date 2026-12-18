@@ -126,11 +126,13 @@ If SignTool or the dlib are not found, set `FIELDLINK_SIGNTOOL` / `FIELDLINK_DLI
 
 #### GitHub Actions
 
-`.github/workflows/installer.yml` runs the tests and builds the installer on Windows for
-every push to `main` and every pull request, and uploads it as a run artifact
-("FieldLink-Setup"). Pushing a tag `v<version>` that matches the version in `Cargo.toml`
-(e.g. `git tag v0.1.0 && git push origin v0.1.0`) also publishes a GitHub release with
-the installer attached. Signing is optional and skipped for pull requests:
+`.github/workflows/installer.yml` runs the tests and builds the Windows installer and the
+Linux packages for every push to `main` and every pull request, and uploads them as run
+artifacts ("FieldLink-Setup", "FieldLink-Linux"). On Linux it also runs the raw Ethernet
+test as root, installs the .deb and checks that the app starts. Pushing a tag
+`v<version>` that matches the version in `Cargo.toml` (e.g. `git tag v0.1.0 && git push
+origin v0.1.0`) also publishes a GitHub release with all packages attached. Windows
+signing is optional and skipped for pull requests:
 
 - Artifact Signing: repository variables `ARTIFACT_SIGNING_ENDPOINT`,
   `ARTIFACT_SIGNING_ACCOUNT`, `ARTIFACT_SIGNING_PROFILE`, plus secrets `AZURE_CLIENT_ID`,
@@ -152,6 +154,39 @@ the installer attached. Signing is optional and skipped for pull requests:
 
 Use a cycle time of 8 ms or more on Windows; a desktop OS cannot keep 1 ms cycles reliably.
 
+## Linux
+
+Packages are attached to each GitHub release (built on Ubuntu 22.04; needs glibc 2.35 or
+newer: Ubuntu 22.04+, Debian 12+, Fedora 36+ and similar).
+
+- **Debian / Ubuntu**: `sudo apt install ./fieldlink_<version>_amd64.deb`. Installs
+  `/usr/bin/fieldlink`, the menu entry, icons and the `.flproj` file type, and grants
+  the binary the `CAP_NET_RAW` capability so it can use raw Ethernet without root.
+  Remove with `sudo apt remove fieldlink`.
+- **Other distributions**: unpack `fieldlink-<version>-linux-x86_64.tar.gz` and run
+  `./install.sh` (to `~/.local`) or `./install.sh --system` (to `/usr/local`). It asks for
+  `sudo` to set the capability.
+
+Raw Ethernet needs `CAP_NET_RAW`. If the capability is missing (e.g. a binary you built
+yourself), going online on a real adapter says so; grant it with
+`sudo setcap cap_net_raw+ep /path/to/fieldlink`. The simulation works without it.
+Rebuilding or copying the binary drops the capability. Any user who can start the binary
+can capture and send raw frames on the PC's interfaces, as with Wireshark's capture
+helper.
+
+Real hardware: give the Ethernet interface a static address in the devices' subnet and
+allow UDP port 34964 in the firewall if one is active (e.g. `sudo ufw allow 34964/udp`).
+The window needs Vulkan or OpenGL (Mesa is fine); file dialogs use the desktop portal
+(`xdg-desktop-portal`).
+
+### Build on Linux
+
+```sh
+sudo apt install build-essential libxkbcommon-dev libwayland-dev libx11-dev
+cargo build --release -p fieldlink-ide      # target/release/fieldlink
+./installer/build-linux.sh                  # dist/*.deb and dist/*.tar.gz
+```
+
 ## Quick test without hardware
 
 1. Catalog ▸ expand "FieldLink Example" ▸ click "FieldLink Sim DAP" ▸ Add device.
@@ -162,15 +197,14 @@ Use a cycle time of 8 ms or more on Windows; a desktop OS cannot keep 1 ms cycle
 
 ## Roadmap
 
-- **v2 Linux PC**: AF_PACKET backend is written and type-checks
-  (`cargo check --target x86_64-unknown-linux-gnu`); needs testing on hardware. Run with
-  `sudo` or `setcap cap_net_raw+ep`.
+- **v2 Linux PC**: packaged (.deb, tarball) and tested in CI; not yet tested with real
+  devices on Linux.
 - **v3 Raspberry Pi**: same Linux backend, cross-compile for `aarch64-unknown-linux-gnu`.
 - Extended IDE integration (RhubarbPI IDE) after the base IDE is tested.
 
 ## Known limits of v1
 
-- One AR per device, RT class 1 (unsynchronized), API 0 only, no RPC fragmentation
+- One AR per device, RT class 1 (unsynchronized), no RPC fragmentation
   (very large configurations are rejected).
 - Interface/port (PDev) parameter records are not written.
 - Changing a slot's module discards that slot's parameter edits.

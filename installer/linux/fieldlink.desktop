@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=FieldLink IDE
+GenericName=Industrial Ethernet IO controller
+Comment=Configure devices from GSDML, go online, view and force IO data
+Exec=fieldlink %f
+Icon=fieldlink
+Terminal=false
+Categories=Development;Engineering;
+MimeType=application/x-fieldlink-project;
+Keywords=GSDML;IO;controller;drive;fieldbus;
+StartupWMClass=fieldlink
