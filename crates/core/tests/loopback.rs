@@ -203,3 +203,53 @@ fn connect_exchange_and_release() {
     ctrl.stop();
     sim.stop();
 }
+
+/// A PLC in STOP marks its outputs bad: that holds from before the connection on, and
+/// switches with `set_outputs_valid`, while the inputs keep coming.
+#[test]
+fn outputs_marked_bad_while_invalid() {
+    let xml = include_str!("../../../samples/GSDML-V2.35-FieldLink-SimDevice-20261217.xml");
+    let gsd = GsdFile::parse(xml, "sim.xml").unwrap();
+    let mut entry = DeviceEntry::new(&gsd, "DAP_1", "sim-dev-1", Ipv4Addr::new(192, 168, 0, 10));
+    entry.reduction_ratio = 4;
+    entry.slots = vec![SlotEntry::new(1, "IDM_DO16"), SlotEntry::new(2, "IDM_DI16")];
+    let cfg = DeviceConfig::resolve(&entry, std::slice::from_ref(&gsd)).unwrap();
+    let hub = MemoryHub::new();
+    let sim = SimDevice::spawn(
+        hub.port([2, 0, 0, 0, 0x10, 1]),
+        hub.udp_socket(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, RPC_PORT)),
+        SimConfig {
+            station_name: "sim-dev-1".into(),
+            ip: Ipv4Addr::UNSPECIFIED,
+            netmask: Ipv4Addr::UNSPECIFIED,
+            vendor_id: gsd.vendor_id,
+            device_id: gsd.device_id,
+            type_name: "sim".into(),
+            instance: 1,
+            report_instance: true,
+        },
+    );
+    let ip = Ipv4Addr::new(192, 168, 0, 1);
+    let net = Network { link: hub.port([2, 0, 0, 0, 0, 1]), udp: hub.udp_socket(SocketAddrV4::new(ip, RPC_PORT)), ip, station_name: "test-controller".into() };
+    let ctrl = Controller::start(net, vec![cfg]).unwrap();
+    let dev = ctrl.devices()[0].clone();
+    let o = dev.layout.output.objects.iter().find(|o| o.slot == 1 && o.len == 2).unwrap();
+    let (data, iops) = (o.offset, o.offset + o.len);
+
+    dev.set_outputs_valid(false);
+    dev.set_output(1, o.subslot, 0, &[0x12, 0x34]).unwrap();
+    ctrl.connect_all();
+    assert!(wait_for(|| dev.state() == DeviceState::Running, 10), "{:?}", dev.state());
+    // The data arrives, still marked bad once running.
+    let rx = dev.snapshot().rx_frames;
+    assert!(wait_for(|| dev.snapshot().rx_frames > rx + 10, 5));
+    assert_eq!((&sim.outputs()[data..data + 2], sim.outputs()[iops]), (&[0x12, 0x34][..], 0x00));
+
+    dev.set_outputs_valid(true);
+    assert!(wait_for(|| sim.outputs()[iops] == 0x80, 5));
+    dev.set_outputs_valid(false);
+    assert!(wait_for(|| sim.outputs()[iops] == 0x00, 5));
+    assert_eq!(dev.state(), DeviceState::Running);
+    ctrl.stop();
+    sim.stop();
+}

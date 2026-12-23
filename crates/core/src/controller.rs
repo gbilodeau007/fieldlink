@@ -231,6 +231,10 @@ pub struct DeviceRt {
     app_ready: Mutex<bool>,
     app_ready_cv: Condvar,
     abort: AtomicBool,
+    /// Whether the output data is marked good (IOPS) while the device is running.
+    outputs_valid: AtomicBool,
+    /// Whether the device has reported application ready on the current connection.
+    ready: AtomicBool,
     alarms: Mutex<Vec<AlarmRecord>>,
     diags: Mutex<Vec<ActiveDiag>>,
 }
@@ -265,6 +269,8 @@ impl DeviceRt {
             app_ready: Mutex::new(false),
             app_ready_cv: Condvar::new(),
             abort: AtomicBool::new(false),
+            outputs_valid: AtomicBool::new(true),
+            ready: AtomicBool::new(false),
             alarms: Mutex::new(Vec::new()),
             diags: Mutex::new(Vec::new()),
         })
@@ -338,14 +344,32 @@ impl DeviceRt {
         Ok(())
     }
 
-    /// Set every IOPS (output CR data objects) and IOCS (for inputs) to `v`.
-    fn set_ioxs(&self, v: u8) {
+    /// Marks the output data good (the default) or bad (IOPS), as a PLC does in STOP:
+    /// with bad data the device goes to its substitute values or fault reaction instead
+    /// of acting on the outputs. Inputs keep coming. Stays as set over reconnects.
+    pub fn set_outputs_valid(&self, valid: bool) {
         let mut io = self.io.lock();
+        self.outputs_valid.store(valid, Ordering::SeqCst);
+        self.write_ioxs(&mut io);
+    }
+
+    /// Everything is marked bad until the device is `ready`.
+    fn set_ready(&self, ready: bool) {
+        let mut io = self.io.lock();
+        self.ready.store(ready, Ordering::SeqCst);
+        self.write_ioxs(&mut io);
+    }
+
+    /// Writes every IOPS (output CR data objects) and IOCS (for inputs).
+    fn write_ioxs(&self, io: &mut IoImage) {
+        let ready = self.ready.load(Ordering::SeqCst);
+        let iocs = if ready { IOXS_GOOD } else { IOXS_BAD };
+        let iops = if ready && self.outputs_valid.load(Ordering::SeqCst) { IOXS_GOOD } else { IOXS_BAD };
         for o in &self.layout.output.objects {
-            io.outputs[o.offset + o.len] = v;
+            io.outputs[o.offset + o.len] = iops;
         }
         for c in &self.layout.output.iocs {
-            io.outputs[c.offset] = v;
+            io.outputs[c.offset] = iocs;
         }
     }
 
@@ -792,7 +816,7 @@ fn run_connect(inner: &Inner, dev: &DeviceRt) -> Result<()> {
     inner.log(format!("[{name}] connected, frame IDs in 0x{in_fid:04X} out 0x{out_fid:04X}"));
 
     // 4. Start cyclic output (IOPS bad until application ready).
-    dev.set_ioxs(IOXS_BAD);
+    dev.set_ready(false);
     {
         let mut io = dev.io.lock();
         let now = Instant::now();
@@ -837,7 +861,7 @@ fn run_connect(inner: &Inner, dev: &DeviceRt) -> Result<()> {
             }
         }
     }
-    dev.set_ioxs(IOXS_GOOD);
+    dev.set_ready(true);
     dev.set_state(DeviceState::Running);
     inner.log(format!("[{name}] RUNNING"));
     Ok(())
