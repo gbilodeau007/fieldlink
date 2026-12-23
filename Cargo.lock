@@ -1077,7 +1077,7 @@ dependencies = [
 
 [[package]]
 name = "fieldlink-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1092,7 +1092,7 @@ dependencies = [
 
 [[package]]
 name = "fieldlink-gsd"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "roxmltree 0.20.0",
  "serde",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "fieldlink-ide"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "eframe",
@@ -1112,7 +1112,7 @@ dependencies = [
 
 [[package]]
 name = "fieldlink-net"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "crossbeam-channel",
  "libc",
